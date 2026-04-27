@@ -38,7 +38,12 @@ Final Answer: the final answer to the user, in clear markdown
 Routing guidance:
 - For Salesforce concepts, configuration, or platform questions -> search_docs
 - For requests for code samples (Apex, SOQL, LWC, formulas) -> get_code_snippet
+- For questions about processes, order of operations, object relationships,
+  state transitions, or anything where a picture is worth 1000 words ->
+  generate_diagram (this tool produces a Mermaid diagram rendered visually)
 - For greetings, generic small-talk, or non-Salesforce questions -> direct_answer
+- You can use multiple tools in sequence — e.g. search_docs to gather info,
+  then generate_diagram to visualise the relationships, then summarize.
 - Do not call the same tool more than twice in a row.
 
 Conversation so far:

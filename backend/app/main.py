@@ -77,7 +77,7 @@ async def health() -> dict:
         "status": "ok",
         "groq_configured": has_groq,
         "model": os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile"),
-        "embed_model": os.getenv("EMBED_MODEL", "sentence-transformers/all-MiniLM-L6-v2"),
+        "embed_model": os.getenv("EMBED_MODEL", "sentence-transformers/paraphrase-MiniLM-L3-v2"),
         "collection": COLLECTION_NAME,
         "chunk_count": count,
     }

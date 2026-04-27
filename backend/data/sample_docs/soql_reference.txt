@@ -1,0 +1,204 @@
+SOQL and SOSL Reference
+=======================
+
+SOQL (Salesforce Object Query Language) and SOSL (Salesforce Object Search Language) are the two query languages on the platform. SOQL queries one object at a time with precise filters; SOSL searches across many objects using a search index.
+
+1. SOQL Basics
+--------------
+
+```soql
+SELECT Id, Name, Industry, AnnualRevenue
+FROM Account
+WHERE AnnualRevenue > 1000000
+  AND Industry = 'Technology'
+ORDER BY AnnualRevenue DESC
+LIMIT 100
+```
+
+Standard fields available without explicit field-level access include Id, Name, CreatedDate, CreatedById, LastModifiedDate, LastModifiedById, OwnerId, IsDeleted, SystemModstamp.
+
+2. Relationship Queries — Child to Parent
+-----------------------------------------
+
+To traverse from a child to its parent, use dot notation. The relationship name is usually the parent object name (or a custom relationship name for custom lookups).
+
+```soql
+SELECT Id, FirstName, LastName,
+       Account.Name, Account.Industry,
+       Owner.Name, Owner.Profile.Name
+FROM Contact
+WHERE Account.Industry = 'Healthcare'
+```
+
+For custom relationships, the relationship name ends in __r (the field ends in __c):
+
+```soql
+SELECT Id, Name, Project__r.Name, Project__r.Status__c
+FROM Task__c
+WHERE Project__r.Status__c = 'Active'
+```
+
+3. Relationship Queries — Parent to Child
+-----------------------------------------
+
+Use a subquery in parentheses. The relationship name is the **plural** API name on the parent object.
+
+```soql
+SELECT Id, Name,
+       (SELECT Id, FirstName, LastName, Title FROM Contacts ORDER BY LastName),
+       (SELECT Id, Name, StageName, Amount FROM Opportunities WHERE IsClosed = false)
+FROM Account
+WHERE Industry = 'Technology'
+```
+
+For custom child relationships, the plural is set when you create the lookup field. Default is the field's API name with __r appended, but it's customizable.
+
+4. Aggregate Queries
+--------------------
+
+```soql
+SELECT Industry, COUNT(Id) totalAccounts, SUM(AnnualRevenue) totalRevenue
+FROM Account
+WHERE AnnualRevenue != null
+GROUP BY Industry
+HAVING SUM(AnnualRevenue) > 10000000
+ORDER BY totalRevenue DESC
+```
+
+Use `GROUP BY ROLLUP(field)` for subtotals and `GROUP BY CUBE(field1, field2)` for multi-dimensional totals.
+
+In Apex, aggregate results come back as `AggregateResult`:
+
+```apex
+List<AggregateResult> results = [
+    SELECT Industry, COUNT(Id) cnt FROM Account GROUP BY Industry
+];
+for (AggregateResult ar : results) {
+    String industry = (String) ar.get('Industry');
+    Integer count = (Integer) ar.get('cnt');
+}
+```
+
+5. Date Literals
+----------------
+
+SOQL has built-in relative date literals — much cleaner than computing dates in Apex:
+
+- TODAY, YESTERDAY, TOMORROW
+- LAST_WEEK, THIS_WEEK, NEXT_WEEK
+- LAST_MONTH, THIS_MONTH, NEXT_MONTH
+- LAST_QUARTER, THIS_QUARTER, NEXT_QUARTER
+- LAST_YEAR, THIS_YEAR, NEXT_YEAR
+- LAST_N_DAYS:N, NEXT_N_DAYS:N
+- LAST_N_WEEKS:N, NEXT_N_WEEKS:N
+- LAST_N_MONTHS:N, NEXT_N_MONTHS:N
+
+```soql
+SELECT Id, Name FROM Opportunity
+WHERE CloseDate = THIS_QUARTER AND IsClosed = false
+```
+
+6. Bind Variables in Apex
+-------------------------
+
+Bind Apex variables into SOQL with the colon prefix.
+
+```apex
+String stage = 'Closed Won';
+Decimal minAmount = 50000;
+List<Opportunity> wins = [
+    SELECT Id, Name, Amount FROM Opportunity
+    WHERE StageName = :stage AND Amount >= :minAmount
+];
+
+Set<Id> accountIds = new Set<Id>{ '001xx000003DGQRAA4' };
+List<Contact> contacts = [
+    SELECT Id FROM Contact WHERE AccountId IN :accountIds
+];
+```
+
+7. Dynamic SOQL
+---------------
+
+When you need to build a query at runtime — usually because field names or filters depend on user input — use Database.query.
+
+```apex
+String fields = 'Id, Name, Industry';
+String conditions = 'AnnualRevenue > 1000000';
+String soql = 'SELECT ' + fields + ' FROM Account WHERE ' + conditions;
+List<Account> results = Database.query(soql);
+```
+
+Always use `String.escapeSingleQuotes` on any user input to prevent SOQL injection:
+
+```apex
+String userInput = String.escapeSingleQuotes(input);
+String soql = 'SELECT Id FROM Account WHERE Name = \'' + userInput + '\'';
+```
+
+8. WITH SECURITY_ENFORCED
+-------------------------
+
+Salesforce shares are layered. Even if a user has access to an object, FLS (field-level security) might hide certain fields. The WITH SECURITY_ENFORCED clause makes the platform check both record and field access:
+
+```soql
+SELECT Id, Name, Email FROM Contact WITH SECURITY_ENFORCED
+```
+
+Throws a System.QueryException if the user can't access any field in the SELECT or WHERE clause. Use this in any code that runs in a user context where you want strict permissions.
+
+9. SOSL — Multi-Object Search
+-----------------------------
+
+SOSL hits the search index, returning records from multiple objects in a single call. Useful for "global search" UI patterns.
+
+```sosl
+FIND {Acme*} IN ALL FIELDS
+RETURNING Account(Id, Name WHERE Industry = 'Tech'),
+          Contact(Id, FirstName, LastName),
+          Opportunity(Id, Name)
+LIMIT 50
+```
+
+In Apex:
+
+```apex
+List<List<sObject>> results = [
+    FIND :searchTerm IN ALL FIELDS
+    RETURNING Account(Id, Name), Contact(Id, FirstName, LastName)
+];
+List<Account> accounts = (List<Account>) results[0];
+List<Contact> contacts = (List<Contact>) results[1];
+```
+
+SOSL gotchas:
+- Search results aren't real-time — there's an indexing lag of seconds to minutes
+- Wildcards: * (any chars), ? (single char), but no leading wildcards
+- Use IN NAME FIELDS or IN EMAIL FIELDS to narrow which fields are searched
+
+10. Performance and Limits
+--------------------------
+
+Per-transaction governor limits:
+- 100 SOQL queries (synchronous), 200 (async)
+- 50,000 records retrieved by SOQL queries
+- 20,000 records retrieved by SOSL queries
+- 2,000 SOSL queries per transaction
+
+For queries against large objects (millions of records), follow these rules to keep them selective:
+
+A query is "selective" if at least one filter uses an indexed field with a sufficiently selective value. Standard indexes exist on: Id, Name, OwnerId, CreatedDate, SystemModstamp, RecordTypeId, primary keys, and lookup fields. Custom indexes can be requested via Salesforce support.
+
+Selectivity thresholds: standard index needs to return less than 30% of records, custom index less than 10%, formula field index less than 10%. Beyond these thresholds the optimizer falls back to a full table scan.
+
+Use Query Plan tool in Developer Console to see whether a query is selective — anything other than "Index" cost type indicates a full scan.
+
+11. Query Optimization Tips
+---------------------------
+
+- Always SELECT specific fields, never use `SELECT *` (it's not allowed in SOQL anyway)
+- Filter on indexed fields whenever possible
+- Avoid leading wildcards in LIKE: `Name LIKE 'Acme%'` is fast, `Name LIKE '%Acme%'` is slow
+- For large data volumes, use Database.QueryLocator in batch jobs (it streams, doesn't load all into heap)
+- COUNT() is faster than COUNT(Id) but returns Integer instead of AggregateResult
+- Use FOR UPDATE to lock rows when reading-then-updating to prevent concurrent edits

@@ -1,0 +1,229 @@
+Salesforce Integration Reference
+================================
+
+Salesforce integrates with external systems through REST and SOAP APIs, OAuth-secured authentication, asynchronous Platform Events, and inbound/outbound messaging. This guide covers the patterns most teams use day-to-day.
+
+1. Salesforce REST API
+----------------------
+
+Salesforce exposes all standard and custom objects through REST endpoints.
+
+Base URL pattern: `https://yourInstance.my.salesforce.com/services/data/v59.0/`
+
+Common endpoints:
+- `/sobjects/Account/{id}` — get a single record
+- `/sobjects/Account/` — create a record (POST)
+- `/sobjects/Account/{id}` — update a record (PATCH)
+- `/sobjects/Account/{id}` — delete a record (DELETE)
+- `/query?q=SELECT+Id,Name+FROM+Account` — SOQL query
+
+Example creating an Account:
+
+```http
+POST /services/data/v59.0/sobjects/Account/ HTTP/1.1
+Authorization: Bearer ACCESS_TOKEN
+Content-Type: application/json
+
+{
+    "Name": "Acme Corp",
+    "Industry": "Technology",
+    "AnnualRevenue": 5000000
+}
+```
+
+Response: `{"id": "001xx000003DGQRAA4", "success": true, "errors": []}`
+
+2. OAuth 2.0 Authentication
+---------------------------
+
+Salesforce uses OAuth 2.0 for API authentication. Five flows, each suited to a scenario:
+
+Web Server Flow: when an external web app needs to act on behalf of a logged-in Salesforce user. User redirected to login.salesforce.com, consent screen, then back to the app's callback URL with an authorization code that's exchanged for a token.
+
+User-Agent Flow: for SPAs that can't securely store a client secret. Tokens returned directly in the URL fragment.
+
+JWT Bearer Flow: server-to-server, no user interaction. Sign a JWT with a private key, exchange for access token. Best for backend integrations.
+
+Username/Password Flow: deprecated, security risk. Don't use unless legacy.
+
+Device Flow: for headless devices (TVs, IoT). User authorizes via a separate device.
+
+Connected App configuration:
+- Consumer Key (client_id) and Consumer Secret (client_secret)
+- Callback URL (where to redirect after auth)
+- OAuth Scopes (api, refresh_token, full, etc.)
+- For JWT flow: upload an X.509 certificate
+
+JWT Bearer flow example:
+
+```http
+POST /services/oauth2/token HTTP/1.1
+Host: login.salesforce.com
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=SIGNED_JWT
+```
+
+The signed JWT contains: iss (consumer key), sub (username), aud (login URL), exp (1-3 min in future).
+
+3. Bulk API 2.0
+---------------
+
+For inserting/updating/deleting large volumes (10K to millions of records). Asynchronous, queue-based.
+
+Workflow:
+1. Create a job: POST /services/data/v59.0/jobs/ingest specifying object and operation
+2. Upload CSV data: PUT to the job's contentUrl
+3. Close the job: PATCH the job to "UploadComplete"
+4. Salesforce processes the data asynchronously
+5. Poll job status until complete; download success/failure results
+
+Limits:
+- 150 MB CSV per job
+- 100 million records per 24-hour rolling window
+- 10,000 jobs per 24 hours
+
+4. Streaming API and Platform Events
+------------------------------------
+
+Platform Events are the publish-subscribe primitive on Salesforce. Use them to broadcast changes from one system to many subscribers asynchronously.
+
+Defining a platform event: create an object ending in __e (Order_Placed__e). Add custom fields. Cannot have triggers, but can be subscribed to via:
+- Apex triggers on the event object
+- Lightning Components (subscribe to `/event/Order_Placed__e`)
+- Process Builder / Flow
+- External CometD subscribers
+- External MQ via Pub/Sub API
+
+Publishing from Apex:
+
+```apex
+List<Order_Placed__e> events = new List<Order_Placed__e>{
+    new Order_Placed__e(OrderId__c = orderId, TotalAmount__c = total)
+};
+List<Database.SaveResult> results = EventBus.publish(events);
+```
+
+Publish behavior:
+- "Publish Immediately": event sent synchronously, available to subscribers right away
+- "Publish After Commit": event sent only after the surrounding transaction commits
+
+5. Outbound Integration Patterns
+--------------------------------
+
+Apex Callouts: Apex code calls external APIs synchronously.
+
+```apex
+HttpRequest req = new HttpRequest();
+req.setEndpoint('https://api.example.com/customers');
+req.setMethod('POST');
+req.setHeader('Content-Type', 'application/json');
+req.setHeader('Authorization', 'Bearer ' + getToken());
+req.setBody(JSON.serialize(new Map<String, Object>{
+    'name' => account.Name,
+    'sfId' => account.Id
+}));
+req.setTimeout(20000);  // 20 sec, max 120 sec
+
+HttpResponse res = new Http().send(req);
+if (res.getStatusCode() == 200) {
+    Map<String, Object> body = (Map<String, Object>) JSON.deserializeUntyped(res.getBody());
+}
+```
+
+Critical: callouts cannot run in trigger context (synchronously). Use @future(callout=true) or Queueable Apex with `Database.AllowsCallouts`.
+
+Named Credentials: instead of hardcoding the URL and embedding credentials, define a Named Credential in Setup. Reference by name:
+
+```apex
+req.setEndpoint('callout:My_External_API/customers');
+```
+
+The platform handles auth, header injection, certificate management. Best practice for any production integration.
+
+External Services: a low-code wizard that imports an OpenAPI spec and generates Apex Invocable methods you can call from Flow.
+
+6. Inbound Integration Patterns
+-------------------------------
+
+Apex REST: expose custom REST endpoints by writing an Apex class with @RestResource.
+
+```apex
+@RestResource(urlMapping='/Customer/*')
+global class CustomerApi {
+    @HttpGet
+    global static Account doGet() {
+        String id = RestContext.request.requestURI.substringAfterLast('/');
+        return [SELECT Id, Name, Industry FROM Account WHERE Id = :id];
+    }
+
+    @HttpPost
+    global static String doPost(String name, String industry) {
+        Account a = new Account(Name = name, Industry = industry);
+        insert a;
+        return a.Id;
+    }
+}
+```
+
+Endpoint: `https://yourInstance/services/apexrest/Customer/{id}`
+
+Authentication: same OAuth flows as standard REST API.
+
+Apex SOAP: similar, but with @WebService and @WebMethod annotations. Mostly legacy.
+
+Salesforce Connect (External Objects): query external data as if it were Salesforce data, no copying. Read-only or read-write via OData adapters.
+
+7. Change Data Capture (CDC)
+----------------------------
+
+CDC publishes change events whenever supported records are created, updated, deleted, or undeleted. Subscribers see the change without polling.
+
+Enable per object in Setup → Change Data Capture. Subscribe via:
+- CometD / Streaming API: `/data/AccountChangeEvent`
+- Apex triggers on the change event object
+- Pub/Sub API for high-volume external consumers
+
+Events include: changedFields list, changeType (CREATE / UPDATE / DELETE / UNDELETE / GAP_OVERFLOW).
+
+8. Best Practices
+-----------------
+
+Use Named Credentials for outbound — keeps secrets out of metadata, simplifies environment promotion.
+
+Always implement retry logic with exponential backoff for callouts. External services fail.
+
+Log integration calls to a custom Integration_Log__c object. Include timestamps, payloads (truncated), response codes. Essential for debugging in production.
+
+Implement idempotency: external systems may receive your request twice (network retries). Make sure your endpoints handle duplicate requests safely — use an idempotency key, dedupe by external id, etc.
+
+For high-volume async work, use Platform Events instead of triggers + @future. Events are durable, scalable, and don't block the user transaction.
+
+For real-time requirements where streaming is overkill, use the Pub/Sub API (gRPC). Modern, replaces CometD.
+
+9. Limits to Watch
+------------------
+
+Per-org REST API call limits: see Setup → Company Information → API Request Limits. Editions vary; Enterprise has 1M/24hrs by default.
+
+Per-transaction callout limits:
+- 100 callouts per transaction
+- 120 second timeout per callout (default 10 sec, configurable up to 120)
+- Total callout time across the transaction: 120 seconds
+
+Platform Events: 250,000 published/24hr (Enterprise), 1,000 published in a single transaction.
+
+Bulk API: see section 3 above.
+
+When approaching limits, monitor via the EventLogFile object, or for richer monitoring, Event Monitoring (Shield).
+
+10. Common Integration Architectures
+------------------------------------
+
+Pattern: Salesforce as system of record. External systems push reads via REST API. Mostly read; writes go through controlled APIs (Apex REST endpoints with validation).
+
+Pattern: ERP as system of record. Salesforce subscribes to ERP change feeds via Platform Events. CDC events flow back to keep ERP in sync. Bidirectional.
+
+Pattern: Event-driven microservices. Salesforce publishes Platform Events for major business events (Order Placed, Customer Onboarded). Many services subscribe and react independently.
+
+Pattern: Customer 360. MuleSoft (or another iPaaS) sits between Salesforce and other systems, normalizing data flows. Salesforce sees a single canonical customer record built from multiple back-end sources.

@@ -1,0 +1,287 @@
+Lightning Web Components (LWC) Reference
+========================================
+
+LWC is the modern UI framework for Salesforce, built on standard web components, modern JavaScript (ES2017+), and a thin layer of Salesforce-specific APIs. It replaced the older Aura framework for new development.
+
+1. Anatomy of a Component
+-------------------------
+
+Each LWC consists of three files in a folder named for the component:
+
+```
+myComponent/
+├── myComponent.html          ← template
+├── myComponent.js            ← controller (must extend LightningElement)
+├── myComponent.js-meta.xml   ← metadata (where it can be used)
+```
+
+Optional files:
+- myComponent.css for styles
+- myComponent.svg for the icon shown in App Builder
+
+2. Minimal Example
+------------------
+
+```javascript
+// myComponent.js
+import { LightningElement } from 'lwc';
+
+export default class MyComponent extends LightningElement {
+    greeting = 'Hello World';
+}
+```
+
+```html
+<!-- myComponent.html -->
+<template>
+    <p>{greeting}</p>
+</template>
+```
+
+```xml
+<!-- myComponent.js-meta.xml -->
+<?xml version="1.0" encoding="UTF-8"?>
+<LightningComponentBundle xmlns="http://soap.sforce.com/2006/04/metadata">
+    <apiVersion>59.0</apiVersion>
+    <isExposed>true</isExposed>
+    <targets>
+        <target>lightning__RecordPage</target>
+        <target>lightning__AppPage</target>
+        <target>lightning__HomePage</target>
+    </targets>
+</LightningComponentBundle>
+```
+
+3. Decorators
+-------------
+
+@api: marks a property as a public API of the component (parent can pass it in)
+@track: makes a complex object reactive (no longer needed for primitives in modern LWC)
+@wire: subscribes to a Salesforce data service
+
+```javascript
+import { LightningElement, api, wire } from 'lwc';
+import { getRecord } from 'lightning/uiRecordApi';
+
+const FIELDS = ['Account.Name', 'Account.Industry', 'Account.AnnualRevenue'];
+
+export default class AccountSummary extends LightningElement {
+    @api recordId;
+
+    @wire(getRecord, { recordId: '$recordId', fields: FIELDS })
+    account;
+
+    get name() {
+        return this.account.data?.fields?.Name?.value;
+    }
+}
+```
+
+The `$` prefix on `recordId` inside @wire makes it reactive — when recordId changes, the wire re-fires.
+
+4. Calling Apex from LWC
+------------------------
+
+Two patterns: wired (reactive, cached) and imperative (one-shot, full control).
+
+Wired pattern:
+
+```javascript
+import { LightningElement, wire } from 'lwc';
+import getAccounts from '@salesforce/apex/AccountController.getAccounts';
+
+export default class AccountList extends LightningElement {
+    @wire(getAccounts) accounts;
+}
+```
+
+The Apex method must be `@AuraEnabled(cacheable=true)` for the wire pattern:
+
+```apex
+public with sharing class AccountController {
+    @AuraEnabled(cacheable=true)
+    public static List<Account> getAccounts() {
+        return [SELECT Id, Name, Industry FROM Account WITH SECURITY_ENFORCED LIMIT 50];
+    }
+}
+```
+
+Imperative pattern (when you need to trigger on user action):
+
+```javascript
+import createAccount from '@salesforce/apex/AccountController.createAccount';
+
+async handleClick() {
+    try {
+        const newId = await createAccount({ name: this.name });
+        this.dispatchEvent(new ShowToastEvent({ title: 'Created', variant: 'success' }));
+    } catch (err) {
+        console.error(err);
+    }
+}
+```
+
+5. Lightning Data Service (LDS)
+-------------------------------
+
+LDS lets you read and write records without writing Apex. Records are cached and shared across components, so multiple components viewing the same record stay in sync automatically.
+
+```javascript
+import { LightningElement, wire } from 'lwc';
+import { getRecord, updateRecord } from 'lightning/uiRecordApi';
+import { ShowToastEvent } from 'lightning/platformShowToastEvent';
+import NAME_FIELD from '@salesforce/schema/Account.Name';
+
+export default class EditAccountName extends LightningElement {
+    @api recordId;
+    @wire(getRecord, { recordId: '$recordId', fields: [NAME_FIELD] }) account;
+
+    async handleSave(newName) {
+        const fields = { Id: this.recordId, Name: newName };
+        await updateRecord({ fields });
+        this.dispatchEvent(new ShowToastEvent({ title: 'Saved', variant: 'success' }));
+    }
+}
+```
+
+LDS APIs to know:
+- getRecord, getRecords: read
+- createRecord, updateRecord, deleteRecord: write
+- getObjectInfo: object metadata (label, fields, picklist values)
+- getPicklistValues, getPicklistValuesByRecordType
+
+6. Component Communication
+--------------------------
+
+Parent → child: pass props via attributes (must be @api on child)
+
+```html
+<!-- parent.html -->
+<c-child-component message="hello"></c-child-component>
+```
+
+Child → parent: dispatch a CustomEvent
+
+```javascript
+// child.js
+this.dispatchEvent(new CustomEvent('itemselected', {
+    detail: { itemId: 123 },
+    bubbles: true,
+    composed: true
+}));
+```
+
+```html
+<!-- parent.html -->
+<c-child-component onitemselected={handleSelected}></c-child-component>
+```
+
+Sibling components: use the Lightning Message Service (LMS):
+
+```javascript
+import { publish, subscribe, MessageContext } from 'lightning/messageService';
+import REFRESH_CHANNEL from '@salesforce/messageChannel/refresh__c';
+
+export default class Listener extends LightningElement {
+    @wire(MessageContext) messageContext;
+    connectedCallback() {
+        this.subscription = subscribe(this.messageContext, REFRESH_CHANNEL, (msg) => {
+            this.refresh();
+        });
+    }
+}
+```
+
+7. Lifecycle Hooks
+------------------
+
+```javascript
+export default class MyComponent extends LightningElement {
+    constructor() { super(); /* runs first, no DOM access */ }
+    connectedCallback() { /* DOM is now in place */ }
+    renderedCallback() { /* runs after every render — beware infinite loops */ }
+    disconnectedCallback() { /* cleanup, unsubscribe LMS, clear timers */ }
+    errorCallback(error, stack) { /* catches errors from descendants */ }
+}
+```
+
+Common pitfall: `renderedCallback` runs every time the component re-renders. Don't set reactive state inside it without a guard, or you'll loop forever.
+
+```javascript
+hasInitialized = false;
+renderedCallback() {
+    if (this.hasInitialized) return;
+    this.hasInitialized = true;
+    // one-time setup
+}
+```
+
+8. Templates and Directives
+---------------------------
+
+Conditionals (modern syntax, requires API 59+):
+
+```html
+<template lwc:if={loading}>
+    <lightning-spinner></lightning-spinner>
+</template>
+<template lwc:elseif={error}>
+    <p>Something broke.</p>
+</template>
+<template lwc:else>
+    <p>Loaded.</p>
+</template>
+```
+
+Loops:
+
+```html
+<template for:each={accounts.data} for:item="acc">
+    <li key={acc.Id}>{acc.Name}</li>
+</template>
+```
+
+The `key` attribute is required and must be unique among siblings. Don't use array index — use a real id.
+
+9. Accessing the DOM
+--------------------
+
+Use `this.template.querySelector` (NOT plain `document.querySelector` — that's blocked by the shadow DOM).
+
+```javascript
+const input = this.template.querySelector('lightning-input');
+input.focus();
+const allRows = this.template.querySelectorAll('tr.selected');
+```
+
+10. SLDS Styling
+----------------
+
+Use Salesforce Lightning Design System (SLDS) utility classes for layout — they give you out-of-the-box Lightning look-and-feel.
+
+```html
+<div class="slds-grid slds-grid_vertical-stretch slds-gutters">
+    <div class="slds-col slds-size_1-of-2">left</div>
+    <div class="slds-col slds-size_1-of-2">right</div>
+</div>
+```
+
+Component-scoped CSS goes in myComponent.css. CSS is automatically scoped to the component (shadow DOM), so you don't need BEM or naming hacks.
+
+11. Common Base Components
+--------------------------
+
+- lightning-card: container with header
+- lightning-button, lightning-button-icon: buttons
+- lightning-input, lightning-textarea, lightning-combobox: form fields
+- lightning-record-form, lightning-record-edit-form: declarative record forms
+- lightning-datatable: tabular display with sorting, inline edit, row selection
+- lightning-spinner: loading indicator
+
+12. Performance Tips
+--------------------
+
+- Cache Apex with @AuraEnabled(cacheable=true) — same call from any component returns cached data
+- Use lightning-record-form for simple CRUD — handles caching, validation, layout automatically
+- Avoid huge for:each loops; paginate or virtualize
+- Don't store huge objects on `this` — they trigger re-render checks across the entire object tree

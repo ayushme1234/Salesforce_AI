@@ -6,8 +6,8 @@ import MessageBubble from './MessageBubble'
 const SAMPLE_PROMPTS = [
   { label: 'How do I create a validation rule on Opportunity?', icon: 'V', color: '#BA7517' },
   { label: 'Show me an Apex trigger that updates a contact when an opportunity closes.', icon: 'A', color: '#534AB7' },
-  { label: "What's the difference between Profiles and Permission Sets?", icon: 'P', color: '#0F6E56' },
-  { label: 'Write a SOQL query for open opportunities with their account.', icon: 'Q', color: '#993C1D' },
+  { label: 'Diagram the Salesforce trigger save order with all 17 steps.', icon: 'D', color: '#0F6E56' },
+  { label: 'Show me an ER diagram of Account, Contact, Opportunity, and OpportunityLineItem.', icon: 'E', color: '#993C1D' },
 ]
 
 function SparkIcon() {

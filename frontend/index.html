@@ -8,6 +8,27 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <script type="module">
+      import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.esm.min.mjs';
+      mermaid.initialize({
+        startOnLoad: false,
+        theme: 'base',
+        themeVariables: {
+          primaryColor: '#EEF2FE',
+          primaryTextColor: '#0F1B36',
+          primaryBorderColor: '#5B7CFA',
+          lineColor: '#5B6885',
+          secondaryColor: '#F0F2F8',
+          tertiaryColor: '#FAFBFD',
+          fontFamily: 'Inter, ui-sans-serif, system-ui',
+          fontSize: '13px',
+        },
+        securityLevel: 'loose',
+        flowchart: { curve: 'basis', htmlLabels: true },
+      });
+      // Expose to React components via window.mermaid
+      window.mermaid = mermaid;
+    </script>
   </head>
   <body class="bg-slate-50 text-slate-900">
     <div id="root"></div>

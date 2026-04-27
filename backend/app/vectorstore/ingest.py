@@ -18,16 +18,23 @@ from langchain_huggingface import HuggingFaceEmbeddings
 from app.vectorstore.chroma_client import get_collection
 
 
-EMBED_MODEL = os.getenv("EMBED_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
+EMBED_MODEL = os.getenv("EMBED_MODEL", "sentence-transformers/paraphrase-MiniLM-L3-v2")
 
 
 @lru_cache(maxsize=1)
 def get_embeddings() -> HuggingFaceEmbeddings:
-    """Construct (and cache) a local HuggingFace embedding model."""
+    """Construct (and cache) a local HuggingFace embedding model.
+
+    Uses paraphrase-MiniLM-L3-v2 by default — a 17 MB / 384-dim model that
+    runs in well under 200 MB RAM. Substantially cheaper than the bigger
+    all-MiniLM-L6-v2 (90 MB, ~280 MB peak) and quality is nearly identical
+    for short-paragraph English documents.
+    """
     return HuggingFaceEmbeddings(
         model_name=EMBED_MODEL,
         model_kwargs={"device": "cpu"},
-        encode_kwargs={"normalize_embeddings": True},
+        # Smaller batch size = lower memory peak during embed_documents()
+        encode_kwargs={"normalize_embeddings": True, "batch_size": 4},
     )
 
 
@@ -158,7 +165,10 @@ def ingest_texts(
     if not all_chunks:
         return 0
 
-    BATCH = 32
+    # Small batches keep memory pressure low on the 512 MB free Render tier.
+    # Each batch produces vectors of size 384 floats × batch_size, so 8 = ~12 KB
+    # of vector data per loop iteration plus PyTorch's working set.
+    BATCH = 8
     for start in range(0, len(all_chunks), BATCH):
         batch_chunks = all_chunks[start : start + BATCH]
         batch_metas = all_metas[start : start + BATCH]

@@ -14,7 +14,7 @@ services:
       - key: GROQ_MODEL
         value: llama-3.3-70b-versatile
       - key: EMBED_MODEL
-        value: sentence-transformers/all-MiniLM-L6-v2
+        value: sentence-transformers/paraphrase-MiniLM-L3-v2
       - key: CHROMA_PERSIST_DIR
         value: /opt/render/project/src/chroma_db
       - key: CHROMA_COLLECTION

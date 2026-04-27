@@ -1,0 +1,172 @@
+Salesforce Flow Reference
+=========================
+
+Flow is the declarative automation tool on the Salesforce platform — a visual builder that compiles to runtime instructions. Flow has largely replaced Workflow Rules and Process Builder for new development.
+
+1. Types of Flows
+-----------------
+
+Screen Flow: collects input from a user through a guided UI. Add it to a Lightning page, embed in a community, or launch from a button.
+
+Record-Triggered Flow: runs when a record is created, updated, or deleted. Three timing options:
+- Before-save: lets you update the record without an extra DML (fastest, cheapest, no after-save side effects)
+- After-save: runs after the record is saved; can do more (subflows, callouts via async path)
+- Asynchronous after-save: runs in a separate transaction, allowing callouts and resource-heavy operations
+
+Scheduled Flow: runs at a specific time. Can scan an object for records matching criteria and process each.
+
+Schedule-Triggered Flow: variant of scheduled — runs once at the specified time/date for the records matching the entry criteria.
+
+Autolaunched Flow: invoked from Apex, Process, another flow, REST API, or scheduled job. No user interface.
+
+Platform Event-Triggered Flow: runs when a platform event message is received.
+
+2. Building Blocks
+------------------
+
+Elements (visual nodes you drag onto the canvas):
+- Get Records: fetch records from the database
+- Create Records: insert new records
+- Update Records: edit existing records
+- Delete Records: remove records
+- Decision: branch based on conditions
+- Loop: iterate over a collection
+- Assignment: set or modify a variable
+- Action: call Apex, send email, post to Chatter, call external service
+- Subflow: invoke another flow
+- Screen: show UI (only in Screen Flows)
+- Pause: wait for a time or platform event
+
+Resources (data containers):
+- Variable: hold a value during execution
+- Collection Variable: hold a list
+- Constant: immutable value
+- Formula: derived value, recomputed each access
+- Text Template: rich text with merge fields
+- Record Choice Set: dynamic picklist sourced from records
+
+3. Record-Triggered Flow Best Practices
+---------------------------------------
+
+One flow per object per timing context. If you have three before-save flows on Account, they execute in an unpredictable order and you'll have race conditions. Combine into one master flow with decision branches.
+
+Use before-save when possible. Before-save flows are dramatically faster than after-save because they don't do an extra DML. Use them for:
+- Setting field values based on other fields on the same record
+- Cleaning/normalizing data
+- Calculating derived values
+
+Use after-save for:
+- Creating or updating other records
+- Sending email
+- Posting to Chatter
+- Invoking subflows that touch other objects
+
+Use the asynchronous path for:
+- Callouts to external services
+- Heavy work that exceeds synchronous CPU time
+- Operations that don't need to complete before the user gets a response
+
+4. Bulkification in Flows
+-------------------------
+
+Flows are bulkified automatically — when 200 records save at once, the flow runs once with a collection of 200 records, not 200 times. But you can still hit limits if you don't think about it.
+
+Avoid: Loops with Get Records, Update Records, or Action elements inside. Each iteration becomes a separate query/DML.
+
+Better: Get Records once before the loop, store in a Map collection variable, look up by key inside the loop. Use Update Records once after the loop with the assembled collection.
+
+5. Fault Paths
+--------------
+
+Every flow element that does DML, callouts, or external calls can fail. Add a Fault path to handle errors gracefully — otherwise users see an unhelpful error screen.
+
+Use the `$Flow.FaultMessage` global variable to access the error message inside the fault path. Best practice: write to a custom Error_Log__c object so admins can find and resolve issues, plus optionally send an alert email.
+
+6. Save Order Within a Flow
+---------------------------
+
+Inside a record-triggered flow, the order of elements determines execution order. But across the platform, flows fit into the broader save order:
+
+When a record is saved:
+1. System validation
+2. Before-save flows (run in non-deterministic order if multiple exist on the same object — use only one)
+3. Before triggers
+4. Custom validation rules
+5. Duplicate rules
+6. Database save (not committed)
+7. After triggers
+8. Assignment, auto-response, escalation rules
+9. Workflow rules (legacy)
+10. After-save flows
+11. Roll-up summary recalculation
+12. Commit
+
+7. Scheduled Flows for Bulk Operations
+--------------------------------------
+
+A Scheduled-Triggered Flow runs once at a defined time for each record matching the entry criteria. Useful for nightly cleanup, status transitions, or maintenance.
+
+Configuration:
+- Start Date / Start Time
+- Frequency: Once, Daily, Weekly
+- Run for these records: SOQL-style criteria
+
+Limit: a scheduled flow can process up to 250,000 records per execution. Beyond that, use Apex Batch.
+
+8. Subflows for Reuse
+---------------------
+
+If multiple flows do the same thing (e.g. "calculate discount based on customer tier"), extract that into an Autolaunched Flow with input/output variables. Then call it as a Subflow from each parent flow.
+
+This is the equivalent of refactoring to a method in code. Keeps logic in one place, easier to maintain.
+
+9. Custom Errors and User-Facing Messages
+-----------------------------------------
+
+In a record-triggered flow, you can add a "Custom Error" element to block the save and show the user a message. This replaces the Apex `addError` pattern for declarative-only orgs.
+
+The error message can be field-specific (shown next to a field) or top-of-page (general error). Available since Spring '24 release.
+
+10. Debugging Flows
+-------------------
+
+Use the Debug button in Flow Builder to step through execution with a sample record. The debug view shows:
+- Each element that ran
+- Variable values at each step
+- The path taken through decisions
+- Any errors that occurred
+
+For production flows, enable "Show debug details on failure" so admins see helpful info when things break.
+
+Set up Flow Error Emails — when a flow has an unhandled error, Salesforce sends an email to the admin. Configure the recipient in Process Automation Settings.
+
+11. Common Patterns
+-------------------
+
+Pattern: when an Opportunity becomes Closed Won, set the Account's Last_Won_Date__c.
+
+Build: a record-triggered flow on Opportunity, after-save, entry criteria `StageName = 'Closed Won' AND ISCHANGED({!$Record.StageName})`. Update Records on the related Account.
+
+Pattern: when a Case is created with high priority, notify the queue manager via email and post to a Chatter group.
+
+Build: a record-triggered flow on Case, after-save, entry criteria `Priority = 'High'`. Use Action element to send email, Action element to post to Chatter.
+
+Pattern: every Monday morning, find Opportunities idle for 30+ days and reassign them.
+
+Build: a Scheduled Flow with start day Monday, weekly, criteria `LastActivityDate < N_DAYS_AGO:30 AND IsClosed = false`. Update Records to set OwnerId.
+
+12. Flow vs Apex Decision Guide
+-------------------------------
+
+Choose Flow when:
+- Logic can be expressed declaratively (CRUD, conditionals, simple math)
+- Admins need to maintain it
+- Speed of change matters more than performance
+
+Choose Apex when:
+- Logic is complex (recursive, multi-object cascades, state machines)
+- Performance is critical (Apex is faster than Flow at scale)
+- You need transactions across many objects with rollback semantics
+- You're doing heavy callouts, batch processing, or chained queueables
+
+Often, a hybrid: Flow for the entry/exit, calling an Invocable Apex action for the heavy lifting in the middle.

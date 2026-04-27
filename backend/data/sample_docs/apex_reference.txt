@@ -1,0 +1,264 @@
+Apex Developer Reference
+========================
+
+Apex is Salesforce's strongly-typed, object-oriented programming language. It runs on the multi-tenant Salesforce servers and is used to write custom business logic that goes beyond what declarative tools can do.
+
+1. Triggers
+-----------
+
+Triggers are blocks of Apex that execute before or after DML events (insert, update, delete, undelete) on records of a specific object. Each object can have any number of triggers, but best practice is exactly one trigger per object that delegates to a handler class.
+
+Trigger context variables:
+- Trigger.new: list of new versions of records (insert, update, undelete contexts)
+- Trigger.old: list of old versions (update, delete contexts)
+- Trigger.newMap, Trigger.oldMap: map keyed by record Id
+- Trigger.isInsert, Trigger.isUpdate, Trigger.isDelete, Trigger.isBefore, Trigger.isAfter: boolean context flags
+- Trigger.size: number of records being processed
+
+Example trigger handler pattern:
+
+```apex
+trigger AccountTrigger on Account (before insert, before update, after insert, after update) {
+    new AccountTriggerHandler().run();
+}
+```
+
+The handler class:
+
+```apex
+public class AccountTriggerHandler extends TriggerHandler {
+    public override void beforeInsert() {
+        AccountService.normalizeNames(Trigger.new);
+    }
+    public override void afterUpdate() {
+        AccountService.recalculateRollups(Trigger.new, (Map<Id, Account>) Trigger.oldMap);
+    }
+}
+```
+
+2. Bulkification
+----------------
+
+Salesforce processes records in batches up to 200 at a time. Code that works for one record but loops with SOQL or DML inside the loop will hit governor limits in production.
+
+Bad pattern (one query per record):
+
+```apex
+for (Account a : Trigger.new) {
+    List<Contact> kids = [SELECT Id FROM Contact WHERE AccountId = :a.Id];
+    // ...
+}
+```
+
+Bulkified pattern (one query for all records):
+
+```apex
+Set<Id> accountIds = new Set<Id>();
+for (Account a : Trigger.new) accountIds.add(a.Id);
+
+Map<Id, List<Contact>> contactsByAccount = new Map<Id, List<Contact>>();
+for (Contact c : [SELECT Id, AccountId FROM Contact WHERE AccountId IN :accountIds]) {
+    if (!contactsByAccount.containsKey(c.AccountId)) contactsByAccount.put(c.AccountId, new List<Contact>());
+    contactsByAccount.get(c.AccountId).add(c);
+}
+
+for (Account a : Trigger.new) {
+    List<Contact> kids = contactsByAccount.get(a.Id);
+    // ...
+}
+```
+
+3. Recursion Prevention
+-----------------------
+
+Triggers can fire themselves recursively when they update the same object. Use a static Boolean flag to short-circuit re-entry.
+
+```apex
+public class AccountTriggerHandler {
+    private static Boolean isRunning = false;
+    public void run() {
+        if (isRunning) return;
+        isRunning = true;
+        try {
+            // ... work ...
+        } finally {
+            isRunning = false;
+        }
+    }
+}
+```
+
+4. Asynchronous Apex
+--------------------
+
+Four flavors, each with different limits and use cases:
+
+@future methods: simplest async, fire-and-forget, can't return a value, can't chain. Good for callouts from triggers.
+
+```apex
+@future(callout=true)
+public static void notifyExternal(Set<Id> accountIds) {
+    HttpRequest req = new HttpRequest();
+    req.setEndpoint('https://api.example.com/webhook');
+    req.setMethod('POST');
+    new Http().send(req);
+}
+```
+
+Queueable Apex: can chain to other queueables, supports complex types, returns a job ID. Preferred over @future for most cases.
+
+```apex
+public class ContactSyncJob implements Queueable, Database.AllowsCallouts {
+    private Set<Id> contactIds;
+    public ContactSyncJob(Set<Id> ids) { this.contactIds = ids; }
+    public void execute(QueueableContext context) {
+        // ... do work ...
+        if (moreWork) System.enqueueJob(new ContactSyncJob(otherIds));
+    }
+}
+```
+
+Batch Apex: processes large volumes (millions of records) in chunks. Required when you exceed the 50,000-record SOQL limit.
+
+```apex
+global class ContactArchiveBatch implements Database.Batchable<sObject> {
+    global Database.QueryLocator start(Database.BatchableContext bc) {
+        return Database.getQueryLocator('SELECT Id FROM Contact WHERE LastActivityDate < LAST_N_YEARS:5');
+    }
+    global void execute(Database.BatchableContext bc, List<Contact> scope) {
+        for (Contact c : scope) c.IsArchived__c = true;
+        update scope;
+    }
+    global void finish(Database.BatchableContext bc) {
+        // Send completion email, log results
+    }
+}
+// Run it: Database.executeBatch(new ContactArchiveBatch(), 200);
+```
+
+Scheduled Apex: runs at a defined time using cron syntax.
+
+```apex
+global class NightlyCleanup implements Schedulable {
+    global void execute(SchedulableContext sc) {
+        Database.executeBatch(new ContactArchiveBatch(), 200);
+    }
+}
+// System.schedule('Nightly cleanup', '0 0 2 * * ?', new NightlyCleanup());
+```
+
+5. Apex Classes and Inheritance
+-------------------------------
+
+Classes use access modifiers: private (default), public, global. Global is required when the class is exposed outside the namespace (managed packages, REST endpoints).
+
+Virtual and abstract classes support inheritance:
+
+```apex
+public virtual class TriggerHandler {
+    public virtual void beforeInsert() {}
+    public virtual void afterUpdate() {}
+    public void run() {
+        if (Trigger.isBefore && Trigger.isInsert) beforeInsert();
+        else if (Trigger.isAfter && Trigger.isUpdate) afterUpdate();
+        // ...
+    }
+}
+```
+
+6. Test Classes
+---------------
+
+At least 75% code coverage is required to deploy to production. Tests run in their own data context — they cannot see existing org data unless annotated with @isTest(SeeAllData=true), which is strongly discouraged.
+
+```apex
+@isTest
+private class AccountTriggerHandlerTest {
+    @TestSetup
+    static void setup() {
+        insert new Account(Name='Acme Corp', AnnualRevenue=1000000);
+    }
+
+    @isTest
+    static void normalizesNamesOnInsert() {
+        Test.startTest();
+        Account a = new Account(Name='  spacey  inc  ');
+        insert a;
+        Test.stopTest();
+
+        Account result = [SELECT Name FROM Account WHERE Id = :a.Id];
+        System.assertEquals('Spacey Inc', result.Name);
+    }
+
+    @isTest
+    static void bulkScenario() {
+        List<Account> accounts = new List<Account>();
+        for (Integer i = 0; i < 200; i++) accounts.add(new Account(Name='Account ' + i));
+
+        Test.startTest();
+        insert accounts;
+        Test.stopTest();
+
+        System.assertEquals(200, [SELECT COUNT() FROM Account WHERE Name LIKE 'Account %']);
+    }
+}
+```
+
+7. Custom Exceptions
+--------------------
+
+```apex
+public class IntegrationException extends Exception {}
+
+public class IntegrationService {
+    public static void callWebhook(String payload) {
+        HttpResponse res = new Http().send(buildRequest(payload));
+        if (res.getStatusCode() != 200) {
+            throw new IntegrationException('Webhook failed: ' + res.getStatus());
+        }
+    }
+}
+```
+
+8. Apex Trigger Execution Order
+-------------------------------
+
+When a record is saved, the system runs operations in this exact order:
+1. Original record loaded from the database (or initialized for inserts)
+2. New field values from request loaded, system validation rules run
+3. Before-save flows execute
+4. Before triggers execute
+5. Most system validation rules run again, plus all custom validation rules
+6. Duplicate rules run
+7. Record saved to database, but not yet committed
+8. After triggers execute
+9. Assignment rules execute
+10. Auto-response rules execute
+11. Workflow rules execute (legacy)
+12. After-save flows execute
+13. Escalation rules execute
+14. Entitlement rules execute
+15. Roll-up summary fields recalculate, parent record updates can fire their own triggers
+16. Criteria-based sharing recalculates
+17. All DML committed to the database in a single transaction
+18. Post-commit logic executes (sending email, async Apex, etc.)
+
+This order matters when one piece of automation depends on another. Before-save flows can modify a record without re-saving (efficient). After-save flows see the saved record but require an extra DML to modify it.
+
+9. Common Pitfalls
+------------------
+
+Mixed DML errors: in a single transaction you cannot do DML on both setup objects (User, Profile, PermissionSet) and non-setup objects (Account, Contact). Use System.runAs or @future to split them.
+
+CPU timeout: synchronous transactions have only 10 seconds of CPU time. Heavy loops or complex SOQL across many objects will exceed this. Move to async (Queueable or Batch).
+
+Heap size: 6 MB sync, 12 MB async. Don't load entire records into memory if you don't need to — use Database.QueryLocator in batch jobs.
+
+10. Naming Conventions
+----------------------
+
+Apex classes: PascalCase, suffix indicates role (AccountService, ContactSelector, OpportunityTriggerHandler)
+Custom fields/objects: PascalCase + __c (My_Field__c)
+Variables: camelCase (accountIds, contactsByOwner)
+Constants: UPPER_SNAKE_CASE (MAX_RETRY_COUNT)
+Test classes: same name as class under test + Test (AccountServiceTest)

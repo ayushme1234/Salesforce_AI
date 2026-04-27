@@ -1,0 +1,205 @@
+Salesforce Admin Reference
+==========================
+
+This guide covers the declarative configuration tools every Salesforce admin uses — objects, fields, layouts, profiles, permission sets, sharing, validation, and automation foundations.
+
+1. Standard vs Custom Objects
+-----------------------------
+
+Standard objects ship with Salesforce: Account, Contact, Lead, Opportunity, Case, Campaign, Product, PriceBook, Quote, Order, Asset, etc. Their API names match their labels (Account, Contact).
+
+Custom objects are created when business needs aren't covered by standard objects. Their API name always ends in __c (Project__c, Vendor_Contract__c). Each custom object gets standard fields automatically: Id, Name (or auto-number), Owner, CreatedDate, LastModifiedDate.
+
+Decision rule: extend a standard object with custom fields if the use case is closely related to its core meaning. Create a new custom object if the entity is conceptually different.
+
+2. Field Types
+--------------
+
+Common field types and when to use them:
+
+Text (255 chars max), Text Area (255 chars max), Long Text Area (up to 131,072), Rich Text Area (HTML)
+Number, Currency, Percent, Formula
+Date, DateTime, Time
+Email, Phone, URL
+Picklist (single value), Multi-Select Picklist, Picklist (Restricted) — restricted picklists block users from typing values not in the defined list
+
+Checkbox: a boolean. Default value matters because null-checks behave unexpectedly.
+
+Lookup: many-to-one reference to another object. Loose: the related record can be deleted without affecting the parent.
+
+Master-Detail: tighter relationship. Deleting the master cascades to delete details. Detail records inherit security from the master. Required field — no orphan details.
+
+Hierarchical (User object only): a User → User self-reference, used for the role hierarchy.
+
+Roll-Up Summary: aggregates values from detail records (only on master in master-detail). Counts, sums, min, max.
+
+Auto Number: text field with sequential numeric value. Format like {INV}-{YYYY}-{0000} produces INV-2024-0001.
+
+Geolocation: latitude/longitude pair, supports DISTANCE() formula function.
+
+Formula: derived value, computed on read, not stored. Result type can be any of the above. Example: full name = `FirstName & ' ' & LastName`.
+
+3. Record Types
+---------------
+
+Record Types let one object behave like multiple. A Case object might have record types "Service Request" and "Bug Report" with different page layouts, picklist values, and processes.
+
+Each record type:
+- Has its own page layout assignment per profile
+- Filters picklist values (e.g. "Type" picklist shows different options per record type)
+- Can have its own process (different validation rules, automation)
+
+Record types are required when one object serves multiple business uses. Use sparingly — they multiply complexity.
+
+4. Page Layouts and Lightning Record Pages
+------------------------------------------
+
+Page layouts (classic) control which fields, buttons, and related lists appear on a record's detail page. Assigned per object × profile × record type.
+
+Lightning Record Pages (modern, edited in Lightning App Builder) compose components instead — fields, related lists, custom LWCs, tabs, accordions. More flexible than page layouts.
+
+In modern orgs, prefer Lightning Record Pages. Page layouts still control field-level behavior (read-only, required) underneath, but the visual layout comes from the Lightning page.
+
+5. Profiles
+-----------
+
+A Profile defines the baseline access of a user — what objects they can read/edit, which apps they see, login hours, IP restrictions. Every user has exactly one Profile.
+
+What a profile controls:
+- Object permissions: Read, Create, Edit, Delete (CRED), View All, Modify All
+- Field-level security per field
+- Tab visibility (default on, default off, hidden)
+- App visibility
+- System permissions (e.g. "API Enabled", "Modify All Data")
+- Login hours, login IP ranges
+- Default record type assignments
+- Page layout assignments (legacy)
+- Apex class and Visualforce page access
+
+Standard profiles can't be customized but can be cloned. Best practice: keep a small set of profiles, each representing a broad role family. Don't make a new profile for every variation.
+
+6. Permission Sets and Permission Set Groups
+--------------------------------------------
+
+Permission Sets extend access beyond what a Profile grants. They are additive only — you cannot use them to remove access.
+
+A user can have many Permission Sets. The user's effective permission is the UNION of their Profile + all assigned Permission Sets.
+
+Permission Set Groups bundle multiple Permission Sets together so they can be assigned and revoked as a unit. Modern Salesforce best practice: keep Profiles minimal, define capabilities as Permission Sets, group them by job role into Permission Set Groups.
+
+Example:
+- Profile: "Standard Sales User" (minimal baseline)
+- Permission Set: "Manage Opportunities"
+- Permission Set: "Export to Excel"
+- Permission Set: "Lead Reassignment"
+- Permission Set Group: "Sales Manager" includes all three above
+
+7. Sharing Model — Record-Level Access
+--------------------------------------
+
+Object access (from profile/permission set) and record access (from sharing) are different. A user might have Read access on the Account object generally, but only see specific Account records.
+
+Order of evaluation, from most restrictive to most permissive:
+
+1. Organization-Wide Defaults (OWD): the baseline for who can see records. Options: Private, Public Read Only, Public Read/Write, Public Read/Write/Transfer, Controlled by Parent.
+
+2. Role Hierarchy: optionally rolls visibility up through manager chains. Disabled per object via "Grant Access Using Hierarchies" checkbox.
+
+3. Sharing Rules: open up access based on owner or criteria. "Account records owned by users in Role 'Sales' are shared with role 'Sales Ops' Read Only."
+
+4. Manual Sharing: per-record exceptions a user grants individually.
+
+5. Apex Sharing (programmatic): write rows to the share table directly for complex requirements.
+
+6. Implicit Sharing: built-in rules like "if you can see an Account, you can see its child Contacts."
+
+7. Teams: Account Teams and Opportunity Teams give granular access to related records.
+
+8. Validation Rules
+-------------------
+
+Validation Rules block a save if a formula evaluates to TRUE.
+
+```formula
+AND(
+    ISPICKVAL(StageName, "Closed Won"),
+    Amount < 1000
+)
+```
+
+Common validation rule patterns:
+- Required field by stage: `AND(ISPICKVAL(Stage, 'Negotiation'), ISBLANK(Customer_Approval__c))`
+- Date in future: `Close_Date__c < TODAY()`
+- Cross-field consistency: `End_Date__c < Start_Date__c`
+- Picklist dependency: `AND(ISPICKVAL(Type, 'Customer'), ISBLANK(Account_Manager__c))`
+
+Error messages can be field-specific (shown next to that field) or top-of-page.
+
+Validation rules run on create AND update. To skip on certain conditions, add bypass logic: `AND(condition, NOT($Permission.Bypass_Validation_c))`.
+
+9. Approval Processes
+---------------------
+
+A formal sign-off workflow for records. Common uses:
+- Discount approval (sales discount > X% needs manager approval)
+- Expense submission
+- Time-off request
+
+Configuration:
+- Entry criteria: which records trigger approval
+- Initial submission actions: lock the record, send email, etc.
+- Approval steps: who approves, in what order, what happens on each step
+- Final approval / final rejection actions
+
+Each approval step has its own criteria and approver(s). Approvers can be specific users, roles, queues, or formula-derived.
+
+10. Reports and Dashboards
+--------------------------
+
+Report types: Tabular (simple list), Summary (grouped by one field), Matrix (grouped by two), Joined (combine multiple report blocks).
+
+Dashboards: visualizations of report data. Filters apply across all components.
+
+Folder permissions control who can view/edit. "Run as User" determines whose access is used to run the report — useful for managers seeing a team summary.
+
+11. Email Templates and Automation
+----------------------------------
+
+Email Templates: reusable email body with merge fields. Types: Text, HTML, Visualforce, Lightning.
+
+Email Alerts (Workflow / Flow action): send a templated email when criteria are met.
+
+Mass Email: send a personalized email to a list. Limited by daily org limits.
+
+Salesforce Inbox / Email-to-Salesforce: log emails from Outlook/Gmail to records.
+
+12. Data Loader and Data Import
+-------------------------------
+
+Data Loader: desktop tool for bulk insert/update/delete (up to 5 million records). Uses Bulk API.
+
+Data Import Wizard: in-app, simpler, supports up to 50,000 records, more guard rails.
+
+For ongoing integrations, use Bulk API directly via custom integration code rather than the desktop loader.
+
+13. Sandboxes
+-------------
+
+Developer Sandbox: refresh daily, 200 MB data limit. For coding and unit tests.
+
+Developer Pro: 1 GB data, daily refresh.
+
+Partial Copy: includes sample data from production via a sandbox template, refresh every 5 days.
+
+Full Copy: complete copy of production including all data, refresh every 29 days. Required for UAT.
+
+Sandbox templates control which objects and how much data are copied. Always refresh sandboxes before major releases to mirror production state.
+
+14. Change Sets and Deployments
+-------------------------------
+
+Change Sets: declarative deployment between connected orgs (sandbox to production). Drag-drop selection of metadata components.
+
+Limitations: missing dependencies will fail validation. Some metadata types not supported (custom settings rows, custom metadata records — these need separate import).
+
+Modern alternative: source control + Salesforce CLI (sfdx) + a CI/CD pipeline. Better for teams, history, rollback.
