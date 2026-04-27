@@ -50,6 +50,18 @@ app.include_router(chat_router, tags=["chat"])
 app.include_router(ingest_router, tags=["ingest"])
 
 
+@app.on_event("startup")
+async def _startup_auto_ingest() -> None:
+    """Auto-ingest bundled sample docs in the background on startup.
+
+    Free tier Render redeploys wipe the ChromaDB store. This hook makes
+    sure the collection always gets repopulated automatically after every
+    redeploy without the user having to call /ingest manually.
+    """
+    from app.utils.autoingest import schedule_auto_ingest
+    schedule_auto_ingest()
+
+
 @app.get("/")
 async def root() -> dict:
     """Root endpoint — quick sanity check."""

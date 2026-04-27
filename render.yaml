@@ -25,5 +25,9 @@ services:
         sync: false
       - key: LOG_LEVEL
         value: INFO
+      - key: AUTO_INGEST_ON_STARTUP
+        value: "true"
+      - key: AUTO_INGEST_ALL
+        value: "false"
       - key: PYTHON_VERSION
         value: "3.11.10"
