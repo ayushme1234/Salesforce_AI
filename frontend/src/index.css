@@ -1,0 +1,148 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html, body, #root { height: 100%; }
+
+body {
+  font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  background: #FAFBFD;
+  color: #1A2238;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Animated decorative background — soft gradient orbs + subtle grid */
+.bg-orbs { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 0; }
+.bg-orbs .orb { position: absolute; border-radius: 9999px; filter: blur(70px); opacity: 0.35; }
+.bg-orbs .orb-a { width: 360px; height: 360px; background: #A5C4FA; top: -140px; left: -120px; }
+.bg-orbs .orb-b { width: 300px; height: 300px; background: #D9C7FB; bottom: -100px; right: -90px; }
+.bg-orbs .orb-c { width: 240px; height: 240px; background: #B8E5DC; top: 30%; right: 18%; opacity: 0.30; }
+
+.bg-grid {
+  position: absolute; inset: 0;
+  background-image:
+    linear-gradient(rgba(60,80,140,0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(60,80,140,0.05) 1px, transparent 1px);
+  background-size: 32px 32px;
+  -webkit-mask-image: radial-gradient(ellipse at center, black 30%, transparent 75%);
+          mask-image: radial-gradient(ellipse at center, black 30%, transparent 75%);
+}
+
+/* Frosted-glass surfaces (header / input bar) */
+.glass {
+  background: rgba(255,255,255,0.72);
+  -webkit-backdrop-filter: blur(14px);
+          backdrop-filter: blur(14px);
+}
+.glass-soft {
+  background: rgba(255,255,255,0.7);
+  -webkit-backdrop-filter: blur(8px);
+          backdrop-filter: blur(8px);
+}
+
+/* Animated logo sheen — conic-gradient ring spinning around the brand mark */
+.logo-sheen { position: relative; overflow: hidden; }
+.logo-sheen::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit;
+  background: conic-gradient(from 0deg, transparent 0deg, rgba(255,255,255,0.55) 90deg, transparent 180deg, rgba(255,255,255,0.55) 270deg, transparent 360deg);
+  animation: spin 4s linear infinite;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+          mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+          mask-composite: exclude;
+  padding: 1px;
+}
+
+/* Conic ring around AI avatar while reasoning */
+.avatar-thinking::after {
+  content: ""; position: absolute; inset: -2px; border-radius: 13px;
+  background: conic-gradient(from 0deg, transparent, #7C9AFE, transparent);
+  animation: spin 1.5s linear infinite;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+          mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+          mask-composite: exclude;
+  padding: 2px;
+}
+
+/* Glow halo behind hero badge on the empty state */
+.hero-glow::before {
+  content: ""; position: absolute; inset: -3px; border-radius: 23px; z-index: -1;
+  background: linear-gradient(135deg, #5B7CFA 0%, #A855F7 50%, #06B6D4 100%);
+  filter: blur(16px); opacity: 0.55; animation: glow 3s ease-in-out infinite;
+}
+@keyframes glow { 0%, 100% { opacity: 0.4; } 50% { opacity: 0.65; } }
+
+/* Typewriter cursor at the end of streaming text */
+.typewriter::after {
+  content: "▌"; color: #5B7CFA; margin-left: 1px;
+  animation: blink 1s steps(2) infinite; font-weight: 400;
+}
+@keyframes blink { 0%, 50% { opacity: 1; } 51%, 100% { opacity: 0; } }
+
+/* Refined scrollbar */
+.thin-scroll::-webkit-scrollbar { width: 7px; height: 7px; }
+.thin-scroll::-webkit-scrollbar-thumb { background: rgba(60,80,140,0.18); border-radius: 3px; }
+.thin-scroll::-webkit-scrollbar-thumb:hover { background: rgba(60,80,140,0.28); }
+
+/* Markdown body styles inside the AI bubble */
+.markdown { font-size: 13.5px; line-height: 1.65; color: #1A2238; }
+.markdown p { margin: 0.45rem 0; }
+.markdown p:first-child { margin-top: 0; }
+.markdown p:last-child  { margin-bottom: 0; }
+.markdown strong { color: #0F1B36; font-weight: 500; }
+.markdown em     { color: #374560; font-style: italic; }
+
+.markdown :not(pre) > code {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.88em;
+  background: #F0F2F8;
+  color: #5B3FB8;
+  padding: 1.5px 6px;
+  border-radius: 5px;
+  border: 0.5px solid rgba(91,124,250,0.18);
+}
+
+.markdown pre {
+  position: relative;
+  background: #0F1B36;
+  border: 0.5px solid rgba(60,80,140,0.18);
+  border-radius: 10px;
+  padding: 14px 16px 12px;
+  overflow-x: auto;
+  margin: 0.7rem 0;
+  box-shadow: 0 4px 14px -8px rgba(60,80,140,0.25);
+}
+.markdown pre code {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  background: transparent;
+  color: #E2E8F5;
+  padding: 0; border: none;
+  font-size: 12px; line-height: 1.6;
+  display: block;
+}
+
+.markdown ol, .markdown ul { margin: 0.5rem 0; padding-left: 1.3rem; }
+.markdown li { margin: 0.3rem 0; color: #374560; }
+.markdown li::marker { color: #5B7CFA; }
+
+.markdown table { width: 100%; border-collapse: collapse; margin: 0.7rem 0; font-size: 12.5px; }
+.markdown th { text-align: left; padding: 7px 10px; border-bottom: 0.5px solid rgba(60,80,140,0.18); font-weight: 500; color: #5B6885; background: #F4F6FA; }
+.markdown td { padding: 7px 10px; border-bottom: 0.5px solid rgba(60,80,140,0.08); vertical-align: top; color: #374560; }
+
+.markdown h1, .markdown h2, .markdown h3 { font-weight: 500; color: #0F1B36; margin: 0.7rem 0 0.3rem; }
+.markdown h1 { font-size: 16px; }
+.markdown h2 { font-size: 15px; }
+.markdown h3 { font-size: 13.5px; }
+
+.markdown blockquote {
+  border-left: 3px solid #C7D5FB;
+  padding-left: 12px;
+  color: #5B6885;
+  font-style: italic;
+  margin: 0.7rem 0;
+}
+
+.markdown a { color: #3F5DD8; text-decoration: underline; text-underline-offset: 2px; }
+.markdown a:hover { color: #2A45B0; }

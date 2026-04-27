@@ -1,0 +1,208 @@
+Salesforce Platform Developer & Admin Guide
+=============================================
+
+1. Standard and Custom Objects
+------------------------------
+Salesforce uses objects to model business data. Standard objects include
+Account, Contact, Lead, Opportunity, Case, and Campaign. Custom objects
+are created when business needs are not covered by standard objects, and
+their API names always end with the suffix __c (for example,
+Project_Plan__c). Each object can have standard fields, custom fields,
+record types, page layouts, and validation rules.
+
+The Account object represents a company, organization, or partner. The
+Contact object represents an individual person, typically associated with
+an Account through a lookup relationship. The Opportunity object
+represents a potential revenue-generating deal and is related to an
+Account through a master-detail relationship in some implementations.
+
+2. Validation Rules
+-------------------
+A validation rule verifies that data entered by a user meets standards
+before the record is saved. Validation rule formulas evaluate to a boolean
+value: TRUE means a validation error, FALSE means the record is valid.
+
+Example validation rule for the Opportunity object that requires a Close
+Date to be in the future:
+
+```formula
+AND(
+  ISCHANGED(CloseDate),
+  CloseDate < TODAY()
+)
+```
+
+The error message displayed to the user might read: "Close Date must be in
+the future." Validation rules can be assigned to specific fields or shown
+as a top-of-page error.
+
+3. SOQL — Salesforce Object Query Language
+------------------------------------------
+SOQL is used to query records from the Salesforce database. It looks
+similar to SQL but is purpose-built for the Salesforce data model and
+supports parent-to-child and child-to-parent relationship queries.
+
+Example: get all open Opportunities with their related Account name and
+contacts:
+
+```soql
+SELECT Id, Name, Amount, StageName, Account.Name,
+       (SELECT Id, FirstName, LastName FROM Contacts)
+FROM Opportunity
+WHERE IsClosed = false
+ORDER BY CloseDate ASC
+LIMIT 50
+```
+
+SOQL supports aggregate functions (COUNT, SUM, AVG, MIN, MAX), GROUP BY,
+HAVING, and WITH SECURITY_ENFORCED. It does not support arbitrary joins;
+relationships must be defined in the schema.
+
+4. Apex Triggers
+----------------
+Apex is the proprietary, strongly-typed, object-oriented language used to
+write server-side logic on the Salesforce platform. Triggers run before
+or after DML events (insert, update, delete, undelete) on records.
+
+Best practice: triggers should be "logic-less" — delegate work to a
+handler class so logic is testable and reusable.
+
+Example trigger that updates a related Contact's "Last Opportunity Date"
+when an Opportunity is closed-won:
+
+```apex
+trigger OpportunityTrigger on Opportunity (after update) {
+    Set<Id> accountIds = new Set<Id>();
+    for (Opportunity opp : Trigger.new) {
+        Opportunity oldOpp = Trigger.oldMap.get(opp.Id);
+        if (opp.StageName == 'Closed Won' && oldOpp.StageName != 'Closed Won') {
+            accountIds.add(opp.AccountId);
+        }
+    }
+    if (!accountIds.isEmpty()) {
+        List<Contact> toUpdate = new List<Contact>();
+        for (Contact c : [SELECT Id, Last_Opportunity_Date__c
+                          FROM Contact WHERE AccountId IN :accountIds]) {
+            c.Last_Opportunity_Date__c = Date.today();
+            toUpdate.add(c);
+        }
+        if (!toUpdate.isEmpty()) update toUpdate;
+    }
+}
+```
+
+5. Lightning Web Components (LWC)
+---------------------------------
+LWC is the modern UI framework for building components on Salesforce. It
+uses standard web stack technologies — HTML, modern JavaScript, CSS — and
+the Lightning Data Service for record CRUD without writing Apex.
+
+Example LWC that displays an Account name reactively:
+
+```javascript
+import { LightningElement, api, wire } from 'lwc';
+import { getRecord } from 'lightning/uiRecordApi';
+
+const FIELDS = ['Account.Name', 'Account.Industry'];
+
+export default class AccountSummary extends LightningElement {
+    @api recordId;
+    @wire(getRecord, { recordId: '$recordId', fields: FIELDS })
+    account;
+
+    get name() { return this.account?.data?.fields?.Name?.value; }
+    get industry() { return this.account?.data?.fields?.Industry?.value; }
+}
+```
+
+6. Profiles, Roles, and Permission Sets
+---------------------------------------
+A Profile defines the baseline permissions and access of a user — what
+objects they can read/edit, which apps they see, and which page layouts
+are assigned. Every user must have exactly one Profile.
+
+A Role controls record-level visibility through the role hierarchy:
+people higher in the hierarchy automatically see records owned by people
+below them.
+
+Permission Sets extend a user's access beyond what their Profile grants.
+They are additive only — they cannot reduce access. Permission Set Groups
+bundle several Permission Sets so they can be assigned together. Modern
+Salesforce best practice is to keep Profiles minimal and grant most
+access via Permission Sets for flexibility.
+
+7. Flows
+--------
+Flow is Salesforce's declarative automation tool. Types include:
+- Screen Flow: collects input from a user through a guided UI.
+- Record-Triggered Flow: runs before or after a record is saved (replaces
+  most legacy Workflow Rules and Process Builder use cases).
+- Scheduled Flow: runs at a defined time, optionally over a batch of
+  records.
+- Autolaunched Flow: invoked from Apex, a process, or another flow.
+
+Best practices: keep flows in a single record-triggered flow per object
+per timing context (before-save vs after-save) to avoid conflicts and
+ordering issues, use fault paths to handle errors, and bulkify by using
+Get Records / Update Records on collections rather than one at a time.
+
+8. Governor Limits
+------------------
+Salesforce is multi-tenant, so it enforces governor limits on every
+transaction. Some critical per-transaction limits:
+- 100 SOQL queries (synchronous)
+- 150 DML statements
+- 50,000 records retrieved by SOQL queries
+- 10,000 records processed by DML
+- 10 MB of heap (synchronous)
+- 10 seconds of CPU time (synchronous)
+
+Code that loops with SOQL or DML inside the loop will quickly hit these
+limits. Always bulkify: query and update collections, never one record
+at a time inside a loop.
+
+9. Test Classes
+---------------
+Apex code requires at least 75% test coverage to deploy to production.
+Test methods are annotated with @isTest and should:
+- Set up their own test data (do not rely on org data).
+- Use Test.startTest() / Test.stopTest() to reset governor limits.
+- Use System.assertEquals to verify expected outcomes.
+- Test both positive and negative paths, including bulk scenarios with
+  200 records.
+
+Example minimal test:
+
+```apex
+@isTest
+private class OpportunityTriggerTest {
+    @isTest static void updatesContactOnClosedWon() {
+        Account a = new Account(Name='Acme'); insert a;
+        Contact c = new Contact(LastName='Smith', AccountId=a.Id); insert c;
+        Opportunity o = new Opportunity(
+            Name='Big Deal', AccountId=a.Id,
+            StageName='Prospecting', CloseDate=Date.today().addDays(30)
+        ); insert o;
+
+        Test.startTest();
+        o.StageName = 'Closed Won';
+        update o;
+        Test.stopTest();
+
+        Contact updated = [SELECT Last_Opportunity_Date__c FROM Contact WHERE Id=:c.Id];
+        System.assertEquals(Date.today(), updated.Last_Opportunity_Date__c);
+    }
+}
+```
+
+10. Sharing Model
+-----------------
+Record-level access is controlled in this order:
+1. Organization-Wide Defaults (OWD): the most restrictive baseline.
+2. Role Hierarchy: rolls visibility upward through the hierarchy.
+3. Sharing Rules: open up access based on criteria or ownership.
+4. Manual Sharing: per-record exceptions.
+5. Apex Sharing: programmatic share rows for complex requirements.
+
+For sensitive objects, set OWD to Private and grant access deliberately
+through sharing rules and team membership.
